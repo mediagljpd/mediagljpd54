@@ -584,6 +584,11 @@ export function App() {
     };
   }, [db, settingsLoaded, settings.activeYear]);
 
+  // Initialize EmailJS globally for both public and admin sessions
+  useEffect(() => {
+    emailService.init();
+  }, []);
+
   // Automated email reminders check
   useEffect(() => {
     if (!db || bookings.length === 0 || !settings.emailReminderEnabled) return;
@@ -610,17 +615,25 @@ export function App() {
         // If booking is within the reminder threshold (between 1 and reminderDays)
         if (diffDays > 0 && diffDays <= reminderDays) {
           console.log(`Envoi du rappel pour la réservation ${booking.id} (${booking.teacherName}) - Prévue dans ${diffDays} jours`);
-          
+          const bookingRef = doc(db, "bookings", booking.id);
           try {
             // First, update the flag in Firestore to prevent duplicate triggers
-            const bookingRef = doc(db, "bookings", booking.id);
             await updateDoc(bookingRef, { reminderSent: true });
             
-            // Then send the email
-            await emailService.sendBookingReminder(booking, settings, animations);
-            console.log(`Rappel envoyé avec succès pour ${booking.id}`);
+            // Then send the email and verify EmailJS confirmation
+            const res = await emailService.sendBookingReminder(booking, settings, animations);
+            if (res.sent) {
+              console.log(`Rappel confirmé par EmailJS (200 OK) pour ${booking.id}`);
+              await new Promise(resolve => setTimeout(resolve, 450));
+            }
           } catch (e) {
             console.error(`Erreur lors de l'envoi du rappel pour ${booking.id}:`, e);
+            // Revert reminderSent so a failed send can be retried later
+            try {
+              await updateDoc(bookingRef, { reminderSent: false });
+            } catch (revertErr) {
+              console.error(`Impossible de réinitialiser reminderSent pour ${booking.id}:`, revertErr);
+            }
           }
         }
       }

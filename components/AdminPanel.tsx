@@ -30,10 +30,11 @@ const AdminPanel: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
             clearTimeout(notificationTimer.current);
         }
         setNotification({ message, type });
+        const duration = type === 'error' ? 9000 : 4500;
         notificationTimer.current = window.setTimeout(() => {
             setNotification(null);
             notificationTimer.current = null;
-        }, 3000);
+        }, duration);
     };
     
     useEffect(() => {
@@ -235,10 +236,27 @@ const AdminPanel: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
             </main>
             
             {notification && (
-                <div className={`fixed bottom-8 right-8 px-6 py-3 rounded-lg shadow-xl z-50 animate-bounce text-white ${
-                    notification.type === 'error' ? 'bg-red-600' : 'bg-green-600'
+                <div className={`fixed bottom-8 right-8 max-w-md px-5 py-3.5 rounded-2xl shadow-2xl z-[2500] text-white flex items-start gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200 ${
+                    notification.type === 'error' ? 'bg-red-600 border border-red-400' : 'bg-emerald-600 border border-emerald-400'
                 }`}>
-                    {notification.type === 'success' ? '✓' : '✕'} {notification.message}
+                    <span className="font-black text-base leading-none mt-0.5 shrink-0">
+                        {notification.type === 'success' ? '✓' : '✕'}
+                    </span>
+                    <span className="text-sm font-semibold leading-snug flex-1">{notification.message}</span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (notificationTimer.current) {
+                                clearTimeout(notificationTimer.current);
+                                notificationTimer.current = null;
+                            }
+                            setNotification(null);
+                        }}
+                        className="text-white/80 hover:text-white shrink-0 font-bold text-sm leading-none ml-1"
+                        title="Fermer"
+                    >
+                        ×
+                    </button>
                 </div>
             )}
 

@@ -10,18 +10,19 @@ const BookingEditForm: React.FC<{
     booking: Booking;
     animations: Animation[];
     bookings: Booking[];
-    onSave: (booking: Booking) => void;
+    onSave: (booking: Booking) => Promise<void> | void;
     onCancel: () => void;
 }> = ({ booking, animations, bookings, onSave, onCancel }) => {
     const { currentUser, settings } = useContext(AppContext);
+    const [isSubmitting, setIsSubmitting] = useState(false);
     
     useEffect(() => {
         const handleEsc = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onCancel();
+            if (e.key === 'Escape' && !isSubmitting) onCancel();
         };
         window.addEventListener('keydown', handleEsc);
         return () => window.removeEventListener('keydown', handleEsc);
-    }, [onCancel]);
+    }, [onCancel, isSubmitting]);
 
     const isAdmin = currentUser?.role === 'admin';
     const [showSlotPicker, setShowSlotPicker] = useState(false);
@@ -167,8 +168,9 @@ const BookingEditForm: React.FC<{
         setShowSlotPicker(false);
     };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isSubmitting) return;
         
         if (!animatorAvailability.available) {
             alert(`Impossible de sauvegarder : ${animatorAvailability.reason}`);
@@ -205,7 +207,12 @@ const BookingEditForm: React.FC<{
             ...formData,
             phoneNumber: formatPhoneNumber(formData.phoneNumber)
         };
-        onSave(formattedBooking);
+        setIsSubmitting(true);
+        try {
+            await onSave(formattedBooking);
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     return (
@@ -213,7 +220,7 @@ const BookingEditForm: React.FC<{
             <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
                 <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                     <h2 className="text-xl font-black text-gray-800 uppercase tracking-tight">Modifier la réservation</h2>
-                    <button type="button" onClick={onCancel} className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-400 hover:text-gray-600">
+                    <button type="button" disabled={isSubmitting} onClick={onCancel} className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-400 hover:text-gray-600 disabled:opacity-40 disabled:cursor-not-allowed">
                         <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" /></svg>
                     </button>
                 </div>
@@ -371,17 +378,24 @@ const BookingEditForm: React.FC<{
                     </div>
 
                     <div className="flex justify-end gap-3 pt-6 border-t border-gray-100 sticky bottom-0 bg-white">
-                        <button type="button" onClick={onCancel} className="px-6 py-2.5 rounded-xl font-bold text-gray-500 hover:bg-gray-100 transition-colors">Annuler</button>
+                        <button type="button" disabled={isSubmitting} onClick={onCancel} className="px-6 py-2.5 rounded-xl font-bold text-gray-500 hover:bg-gray-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Annuler</button>
                         <button 
                             type="submit" 
-                            disabled={!animatorAvailability.available}
-                            className={`px-10 py-2.5 rounded-xl font-black text-sm uppercase tracking-wider shadow-lg transform active:scale-95 transition-all ${
-                                animatorAvailability.available 
+                            disabled={!animatorAvailability.available || isSubmitting}
+                            className={`px-10 py-2.5 rounded-xl font-black text-sm uppercase tracking-wider shadow-lg transform active:scale-95 transition-all flex items-center gap-2 ${
+                                animatorAvailability.available && !isSubmitting
                                 ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-100' 
                                 : 'bg-gray-300 text-gray-500 cursor-not-allowed shadow-none active:scale-100'
                             }`}
                         >
-                            Sauvegarder
+                            {isSubmitting ? (
+                                <>
+                                    <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                                    Enregistrement...
+                                </>
+                            ) : (
+                                'Sauvegarder'
+                            )}
                         </button>
                     </div>
                 </form>

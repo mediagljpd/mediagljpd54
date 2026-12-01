@@ -66,17 +66,29 @@ const BookingSystem: React.FC<BookingSystemProps> = ({
     // On transmet l'animateur pour le contrôle de concurrence atomique Firestore
     await saveBooking(newBooking, selectedAnimation.animator);
     
-    // Envoi des e-mails en arrière-plan
-    emailService.sendBookingConfirmation(newBooking, settings);
-    
-    if (selectedAnimation.animator) {
-        const animator = settings.animators.find(a => 
-            a.name.trim().toLowerCase() === selectedAnimation.animator?.trim().toLowerCase()
-        );
-        if (animator && animator.email) {
-            emailService.sendAnimatorNotification(newBooking, animator, settings);
+    // Envoi des e-mails en arrière-plan avec gestion d'erreur explicite
+    const animator = selectedAnimation.animator
+      ? settings.animators.find(
+          a => a.name.trim().toLowerCase() === selectedAnimation.animator?.trim().toLowerCase()
+        )
+      : undefined;
+
+    (async () => {
+      try {
+        await emailService.sendBookingConfirmation(newBooking, settings);
+      } catch (err) {
+        console.error('Échec envoi confirmation enseignant:', err);
+      }
+
+      if (animator && animator.email && animator.email.trim() !== '') {
+        try {
+          await new Promise(resolve => setTimeout(resolve, 450));
+          await emailService.sendAnimatorNotification(newBooking, animator, settings);
+        } catch (err) {
+          console.error('Échec envoi notification animateur:', err);
         }
-    }
+      }
+    })();
 
     setBookingDetails(null);
     setConfirmedBooking(newBooking);

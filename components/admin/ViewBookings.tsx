@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useContext, useEffect, useRef } from 'react';
 import { AppContext } from '../../AppContext';
-import { Booking } from '../../types';
+import { Booking, Animator } from '../../types';
 import { AdminSubComponentProps } from './types';
 import { generateBusPdf } from '../../services/documentGenerator';
 import { formatPhoneNumber, formatEuroAmount } from '../../utils/formatters';
@@ -132,6 +132,19 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
     const [busManagementBooking, setBusManagementBooking] = useState<Booking | null>(null);
     const [busCostInput, setBusCostInput] = useState<string>('0');
     const [statusManagementBooking, setStatusManagementBooking] = useState<Booking | null>(null);
+    const [statusActionStep, setStatusActionStep] = useState<'idle' | 'saving_db' | 'sending_email' | 'email_error'>('idle');
+    const [statusActionError, setStatusActionError] = useState<string | null>(null);
+    const [statusRetryContext, setStatusRetryContext] = useState<{ booking: Booking; animator: Animator } | null>(null);
+    const [bulkValidationState, setBulkValidationState] = useState<{
+        current: number;
+        total: number;
+        currentLabel: string;
+        done: boolean;
+        validatedCount: number;
+        emailsConfirmed: number;
+        skippedCount: number;
+        failures: { label: string; animatorName: string; email: string; error: string }[];
+    } | null>(null);
 
     useEffect(() => {
         if (busManagementBooking) {
@@ -554,59 +567,135 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
         }
     };
 
+    const resolveBookingAnimationAndAnimator = (b: Booking) => {
+        const anim = animations.find(a => a.id === b.animationId) ||
+                     animations.find(a => a.title.trim().toLowerCase() === (b.animationTitle || '').trim().toLowerCase());
+        const animator = anim?.animator
+            ? (settings.animators || []).find(a => a.name.trim().toLowerCase() === anim.animator?.trim().toLowerCase())
+            : undefined;
+        return { anim, animator };
+    };
+
+    const closeStatusModal = () => {
+        setStatusManagementBooking(null);
+        setStatusActionStep('idle');
+        setStatusActionError(null);
+        setStatusRetryContext(null);
+    };
+
     const handleToggleBookingStatus = async (b: Booking) => {
         const newStatus: 'pending' | 'validated' = b.status === 'validated' ? 'pending' : 'validated';
         try {
-            const anim = animations.find(a => a.id === b.animationId || a.title === b.animationTitle);
+            const { anim, animator } = resolveBookingAnimationAndAnimator(b);
             await saveBooking({ ...b, status: newStatus }, anim?.animator);
 
             if (newStatus === 'validated' && b.status !== 'validated' && settings.emailAnimatorOnValidationEnabled !== false && anim?.animator) {
-                const animator = (settings.animators || []).find(
-                    a => a.name.trim().toLowerCase() === anim.animator?.trim().toLowerCase()
-                );
-                if (animator && animator.email) {
-                    await emailService.sendAnimatorValidationNotification({ ...b, status: 'validated' }, animator, settings);
-                    showNotification(`Réservation validée & e-mail envoyé à ${animator.name} !`);
+                if (animator && animator.email && animator.email.trim() !== '') {
+                    try {
+                        const res = await emailService.sendAnimatorValidationNotification({ ...b, status: 'validated' }, animator, settings);
+                        if (res.sent) {
+                            showNotification(`Réservation validée ✓ & e-mail confirmé par EmailJS à ${animator.name} (${res.recipient}) !`);
+                            return;
+                        }
+                    } catch (emailErr: any) {
+                        showNotification(`Réservation validée, mais échec d'envoi EmailJS : ${emailErr?.message || 'Erreur inconnue'}`, 'error');
+                        return;
+                    }
+                } else {
+                    showNotification(`Réservation validée ✓, mais aucun e-mail envoyé (adresse e-mail manquante pour ${anim.animator}).`, 'error');
                     return;
                 }
             }
 
-            showNotification(newStatus === 'validated' ? 'Réservation validée !' : 'Réservation passée en "À confirmer".');
-        } catch (error) {
-            showNotification("Erreur lors de la mise à jour du statut.", "error");
+            showNotification(newStatus === 'validated' ? 'Réservation validée ✓ !' : 'Réservation passée en « À confirmer ».');
+        } catch (error: any) {
+            showNotification(error?.message || "Erreur lors de la mise à jour du statut.", "error");
         }
     };
 
     const handleSaveStatusManagement = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (statusManagementBooking) {
-            try {
-                const anim = animations.find(a => a.id === statusManagementBooking.animationId || a.title === statusManagementBooking.animationTitle);
-                const previousBooking = bookings.find(b => b.id === statusManagementBooking.id);
-                const previousStatus = previousBooking?.status || 'pending';
-                
-                await saveBooking(statusManagementBooking, anim?.animator);
+        if (!statusManagementBooking || statusActionStep === 'saving_db' || statusActionStep === 'sending_email') return;
 
-                // Envoi de l'e-mail à l'animateur si le statut passe à "validated"
-                if (statusManagementBooking.status === 'validated' && previousStatus !== 'validated') {
-                    if (settings.emailAnimatorOnValidationEnabled !== false && anim?.animator) {
-                        const animator = (settings.animators || []).find(
-                            a => a.name.trim().toLowerCase() === anim.animator?.trim().toLowerCase()
-                        );
-                        if (animator && animator.email) {
-                            await emailService.sendAnimatorValidationNotification(statusManagementBooking, animator, settings);
-                            showNotification(`Statut validé & e-mail envoyé à ${animator.name} !`);
-                            setStatusManagementBooking(null);
+        const { anim, animator } = resolveBookingAnimationAndAnimator(statusManagementBooking);
+        const previousBooking = bookings.find(b => b.id === statusManagementBooking.id);
+        const previousStatus = previousBooking?.status || 'pending';
+        const isTransitioningToValidated = statusManagementBooking.status === 'validated' && previousStatus !== 'validated';
+
+        setStatusActionStep('saving_db');
+        setStatusActionError(null);
+        setStatusRetryContext(null);
+
+        try {
+            await saveBooking(statusManagementBooking, anim?.animator);
+        } catch (error: any) {
+            setStatusActionStep('idle');
+            showNotification(error?.message || "Erreur lors de l'enregistrement du statut en base de données.", "error");
+            return;
+        }
+
+        // Envoi de l'e-mail à l'animateur si le statut passe à "validated"
+        if (isTransitioningToValidated) {
+            if (settings.emailAnimatorOnValidationEnabled !== false) {
+                if (animator && animator.email && animator.email.trim() !== '') {
+                    setStatusActionStep('sending_email');
+                    try {
+                        const res = await emailService.sendAnimatorValidationNotification(statusManagementBooking, animator, settings);
+                        if (res.sent) {
+                            closeStatusModal();
+                            showNotification(`Statut validé ✓ & e-mail confirmé par EmailJS (${res.status} ${res.text}) pour ${animator.name} (${res.recipient}) !`);
                             return;
                         }
+                        closeStatusModal();
+                        showNotification(`Réservation validée ✓ (${res.reason || 'envoi ignoré'}).`);
+                        return;
+                    } catch (emailErr: any) {
+                        const errMsg = emailErr?.message || "Erreur inconnue lors de l'envoi via EmailJS.";
+                        setStatusActionStep('email_error');
+                        setStatusActionError(errMsg);
+                        setStatusRetryContext({ booking: statusManagementBooking, animator });
+                        showNotification(`Statut validé en base, mais échec de l'envoi EmailJS : ${errMsg}`, "error");
+                        return;
                     }
+                } else if (anim?.animator) {
+                    closeStatusModal();
+                    showNotification(`Réservation validée ✓, mais aucun e-mail envoyé : adresse e-mail manquante pour ${anim.animator}.`, "error");
+                    return;
+                } else {
+                    closeStatusModal();
+                    showNotification("Réservation validée ✓ (aucun animateur assigné à cette animation).");
+                    return;
                 }
-
-                setStatusManagementBooking(null);
-                showNotification(statusManagementBooking.status === 'validated' ? 'Réservation validée !' : 'Statut de la réservation mis à jour !');
-            } catch (error) {
-                showNotification("Erreur lors de la mise à jour du statut.", "error");
+            } else {
+                closeStatusModal();
+                showNotification("Réservation validée ✓ (notification animateur désactivée dans les paramètres).");
+                return;
             }
+        }
+
+        closeStatusModal();
+        showNotification(statusManagementBooking.status === 'validated' ? 'Réservation validée ✓ !' : 'Statut de la réservation mis à jour !');
+    };
+
+    const handleRetryStatusEmail = async () => {
+        if (!statusRetryContext || statusActionStep === 'sending_email') return;
+        const { booking, animator } = statusRetryContext;
+        setStatusActionStep('sending_email');
+        setStatusActionError(null);
+        try {
+            const res = await emailService.sendAnimatorValidationNotification(booking, animator, settings);
+            if (res.sent) {
+                closeStatusModal();
+                showNotification(`E-mail confirmé par EmailJS (${res.status} ${res.text}) pour ${animator.name} (${res.recipient}) !`);
+                return;
+            }
+            closeStatusModal();
+            showNotification(res.reason || 'Envoi ignoré.');
+        } catch (emailErr: any) {
+            const errMsg = emailErr?.message || "Erreur inconnue lors de l'envoi via EmailJS.";
+            setStatusActionStep('email_error');
+            setStatusActionError(errMsg);
+            showNotification(`Échec de la nouvelle tentative EmailJS : ${errMsg}`, "error");
         }
     };
 
@@ -623,30 +712,104 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
         const selectedBookings = bookings.filter(b => selectedBookingIds.has(b.id));
         if (selectedBookings.length === 0) return;
         setShowBulkValidateConfirm(false);
-        try {
-            let emailCount = 0;
-            for (const b of selectedBookings) {
-                const anim = animations.find(a => a.id === b.animationId || a.title === b.animationTitle);
-                await saveBooking({ ...b, status: 'validated' }, anim?.animator);
 
-                if (b.status !== 'validated' && settings.emailAnimatorOnValidationEnabled !== false && anim?.animator) {
-                    const animator = (settings.animators || []).find(
-                        a => a.name.trim().toLowerCase() === anim.animator?.trim().toLowerCase()
-                    );
-                    if (animator && animator.email) {
-                        await emailService.sendAnimatorValidationNotification({ ...b, status: 'validated' }, animator, settings);
-                        emailCount++;
+        let validatedCount = 0;
+        let emailsConfirmed = 0;
+        let skippedCount = 0;
+        const failures: { label: string; animatorName: string; email: string; error: string }[] = [];
+
+        setBulkValidationState({
+            current: 0,
+            total: selectedBookings.length,
+            currentLabel: 'Initialisation...',
+            done: false,
+            validatedCount: 0,
+            emailsConfirmed: 0,
+            skippedCount: 0,
+            failures: []
+        });
+
+        for (let i = 0; i < selectedBookings.length; i++) {
+            const b = selectedBookings[i];
+            const { anim, animator } = resolveBookingAnimationAndAnimator(b);
+            const label = `${b.animationTitle} — ${b.teacherName} (${b.schoolName})`;
+
+            setBulkValidationState(prev => prev ? {
+                ...prev,
+                current: i + 1,
+                currentLabel: label
+            } : null);
+
+            try {
+                await saveBooking({ ...b, status: 'validated' }, anim?.animator);
+                validatedCount++;
+            } catch (saveErr: any) {
+                failures.push({
+                    label,
+                    animatorName: anim?.animator || 'Non assigné',
+                    email: animator?.email || '-',
+                    error: `Échec sauvegarde base de données : ${saveErr?.message || 'Erreur inconnue'}`
+                });
+                continue;
+            }
+
+            if (b.status !== 'validated' && settings.emailAnimatorOnValidationEnabled !== false) {
+                if (animator && animator.email && animator.email.trim() !== '') {
+                    try {
+                        const res = await emailService.sendAnimatorValidationNotification({ ...b, status: 'validated' }, animator, settings);
+                        if (res.sent) {
+                            emailsConfirmed++;
+                            // Délai court pour respecter le rate limit EmailJS en envoi groupé
+                            if (i < selectedBookings.length - 1) {
+                                await new Promise(resolve => setTimeout(resolve, 450));
+                            }
+                        } else {
+                            skippedCount++;
+                        }
+                    } catch (emailErr: any) {
+                        failures.push({
+                            label,
+                            animatorName: animator.name,
+                            email: animator.email.trim(),
+                            error: emailErr?.message || "Erreur d'envoi EmailJS"
+                        });
                     }
+                } else if (anim?.animator) {
+                    failures.push({
+                        label,
+                        animatorName: anim.animator,
+                        email: 'Non renseignée',
+                        error: `Adresse e-mail manquante pour l'animateur ${anim.animator}.`
+                    });
+                } else {
+                    skippedCount++;
                 }
-            }
-            if (emailCount > 0) {
-                showNotification(`${selectedBookings.length} réservation(s) validée(s) (${emailCount} e-mail(s) animateur envoyé(s)) !`);
             } else {
-                showNotification(`${selectedBookings.length} réservation(s) validée(s) !`);
+                skippedCount++;
             }
-            setSelectedBookingIds(new Set());
-        } catch (error) {
-            showNotification("Erreur lors de la validation groupée.", "error");
+        }
+
+        setSelectedBookingIds(new Set());
+
+        if (failures.length === 0) {
+            setBulkValidationState(null);
+            if (emailsConfirmed > 0) {
+                showNotification(`${validatedCount} réservation(s) validée(s) ✓ — ${emailsConfirmed} e-mail(s) confirmé(s) par EmailJS !`);
+            } else {
+                showNotification(`${validatedCount} réservation(s) validée(s) ✓ !`);
+            }
+        } else {
+            setBulkValidationState({
+                current: selectedBookings.length,
+                total: selectedBookings.length,
+                currentLabel: 'Terminé avec avertissements',
+                done: true,
+                validatedCount,
+                emailsConfirmed,
+                skippedCount,
+                failures
+            });
+            showNotification(`${validatedCount} validée(s), ${emailsConfirmed} e-mail(s) confirmé(s), ${failures.length} échec(s) d'envoi.`, "error");
         }
     };
 
@@ -705,23 +868,35 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
         let failCount = 0;
 
         try {
-            for (const booking of selectedBookings) {
+            for (let i = 0; i < selectedBookings.length; i++) {
+                const booking = selectedBookings[i];
                 try {
                     // Update reminderSent status in local and database
                     await saveBooking({ ...booking, reminderSent: true });
                     
-                    // Send booking reminder (which will send to teacher and/or animator according to settings)
-                    await emailService.sendBookingReminder(booking, settings, animations);
-                    successCount++;
+                    // Send booking reminder and verify EmailJS response
+                    const res = await emailService.sendBookingReminder(booking, settings, animations);
+                    if (res.sent) {
+                        successCount++;
+                        if (i < selectedBookings.length - 1) {
+                            await new Promise(resolve => setTimeout(resolve, 450));
+                        }
+                    } else {
+                        await saveBooking({ ...booking, reminderSent: false });
+                        failCount++;
+                    }
                 } catch (err) {
                     console.error("Error sending manual reminder:", err);
+                    try {
+                        await saveBooking({ ...booking, reminderSent: false });
+                    } catch { /* ignore revert error */ }
                     failCount++;
                 }
             }
             if (failCount === 0) {
-                showNotification(`${successCount} rappel(s) envoyé(s) avec succès.`);
+                showNotification(`${successCount} rappel(s) confirmé(s) par EmailJS avec succès.`);
             } else {
-                showNotification(`${successCount} rappel(s) envoyé(s), ${failCount} échec(s).`, "error");
+                showNotification(`${successCount} rappel(s) envoyé(s), ${failCount} échec(s) ou destinataire(s) manquant(s).`, "error");
             }
             setSelectedBookingIds(new Set());
         } catch (error) {
@@ -763,14 +938,14 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
 
         setIsSendingList(true);
         try {
-            await emailService.sendBookingList(recipientListEmail.trim(), selectedBookings, settings);
+            const res = await emailService.sendBookingList(recipientListEmail.trim(), selectedBookings, settings);
             const targetName = selectedRecipientAnimator ? `${selectedRecipientAnimator} (${recipientListEmail.trim()})` : recipientListEmail.trim();
-            showNotification(`La liste (${selectedBookings.length} résa.) a été envoyée par e-mail à ${targetName} !`);
+            showNotification(`La liste (${selectedBookings.length} résa.) a été confirmée par EmailJS (${res.status} ${res.text}) pour ${targetName} !`);
             setIsSendListModalOpen(false);
             setRecipientListEmail('');
             setSelectedRecipientAnimator('');
-        } catch (error) {
-            showNotification("Erreur lors de l'envoi de l'e-mail.", "error");
+        } catch (error: any) {
+            showNotification(error?.message || "Erreur lors de l'envoi de l'e-mail.", "error");
         } finally {
             setIsSendingList(false);
         }
@@ -1539,18 +1714,18 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
             
             {/* Modale Gestion du Statut */}
             {statusManagementBooking && (() => {
-                const statusAnim = animations.find(a => a.id === statusManagementBooking.animationId || a.title === statusManagementBooking.animationTitle);
-                const statusAnimator = statusAnim?.animator 
-                    ? (settings.animators || []).find(a => a.name.trim().toLowerCase() === statusAnim.animator?.trim().toLowerCase())
-                    : null;
+                const { anim: statusAnim, animator: statusAnimator } = resolveBookingAnimationAndAnimator(statusManagementBooking);
+                const isBusy = statusActionStep === 'saving_db' || statusActionStep === 'sending_email';
+                const isEmailError = statusActionStep === 'email_error';
 
                 return (
                     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1000]">
                         <div className="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-lg relative flex flex-col max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
                             <button 
                                 type="button" 
-                                onClick={() => setStatusManagementBooking(null)} 
-                                className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors"
+                                disabled={isBusy}
+                                onClick={closeStatusModal} 
+                                className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                             >
                                 <XIcon className="w-6 h-6" />
                             </button>
@@ -1562,77 +1737,139 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
                             </p>
                             
                             <form onSubmit={handleSaveStatusManagement} className="space-y-5 overflow-y-auto pr-1.5 custom-scrollbar">
-                                <div className="space-y-3">
-                                    <label className="block text-xs font-black text-gray-400 uppercase tracking-widest">État de la réservation</label>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <button 
-                                            type="button" 
-                                            onClick={() => setStatusManagementBooking({...statusManagementBooking, status: 'pending'})} 
-                                            className={`flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all gap-2 ${
-                                                statusManagementBooking.status !== 'validated' 
-                                                    ? 'border-amber-500 bg-amber-50/80 text-amber-900 shadow-sm' 
-                                                    : 'border-gray-100 bg-gray-50/50 text-gray-400 hover:bg-gray-100/60'
-                                            }`}
-                                        >
-                                            <div className={`p-2.5 rounded-xl ${statusManagementBooking.status !== 'validated' ? 'bg-amber-200/70 text-amber-800' : 'bg-gray-200/50 text-gray-400'}`}>
-                                                <ClockIcon className="w-6 h-6" />
-                                            </div>
-                                            <span className="font-black text-sm uppercase tracking-wide">À confirmer</span>
-                                            <span className="text-[11px] text-center font-medium opacity-80">En attente de validation</span>
-                                        </button>
-
-                                        <button 
-                                            type="button" 
-                                            onClick={() => setStatusManagementBooking({...statusManagementBooking, status: 'validated'})} 
-                                            className={`flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all gap-2 ${
-                                                statusManagementBooking.status === 'validated' 
-                                                    ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 shadow-sm' 
-                                                    : 'border-gray-100 bg-gray-50/50 text-gray-400 hover:bg-gray-100/60'
-                                            }`}
-                                        >
-                                            <div className={`p-2.5 rounded-xl ${statusManagementBooking.status === 'validated' ? 'bg-emerald-200/70 text-emerald-800' : 'bg-gray-200/50 text-gray-400'}`}>
-                                                <CheckIcon className="w-6 h-6" />
-                                            </div>
-                                            <span className="font-black text-sm uppercase tracking-wide">Validé</span>
-                                            <span className="text-[11px] text-center font-medium opacity-80">Réservation confirmée</span>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Information précise sur l'envoi de l'e-mail de notification */}
-                                {statusManagementBooking.status === 'validated' ? (
-                                    <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-2xl text-xs text-emerald-950 space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-200">
-                                        <div className="flex items-center gap-2 font-black uppercase text-[10px] tracking-wider text-emerald-800">
-                                            <span className="text-base">📧</span> Envoi de l'e-mail de notification animateur
-                                        </div>
-                                        {settings.emailAnimatorOnValidationEnabled !== false ? (
-                                            statusAnimator && statusAnimator.email ? (
-                                                <p className="leading-relaxed">
-                                                    Lors de la validation, l'e-mail de notification sera automatiquement envoyé à l'animateur concerné : <strong className="font-bold text-emerald-900">{statusAnimator.name}</strong> (<span className="underline">{statusAnimator.email}</span>).
-                                                </p>
-                                            ) : statusAnimator ? (
-                                                <p className="text-amber-800 font-medium leading-relaxed">
-                                                    ⚠️ L'animateur <strong>{statusAnimator.name}</strong> n'a pas d'adresse e-mail renseignée dans les paramètres. Aucun e-mail ne sera envoyé.
-                                                </p>
-                                            ) : statusAnim?.animator ? (
-                                                <p className="text-amber-800 font-medium leading-relaxed">
-                                                    ⚠️ L'animateur <strong>{statusAnim.animator}</strong> n'a pas de profil configuré avec une adresse e-mail.
-                                                </p>
-                                            ) : (
-                                                <p className="text-gray-600 font-medium leading-relaxed">
-                                                    ℹ️ Aucun animateur n'est affecté à cette animation.
-                                                </p>
-                                            )
-                                        ) : (
-                                            <p className="text-gray-700 font-medium leading-relaxed">
-                                                ℹ️ L'envoi automatique d'e-mail à l'animateur lors de la validation est actuellement <strong className="font-bold text-red-600">désactivé</strong> dans les Paramètres.
+                                {/* Étapes en temps réel pendant la sauvegarde et l'envoi EmailJS */}
+                                {isBusy && (
+                                    <div className="p-4 bg-indigo-50 border-2 border-indigo-200 rounded-2xl space-y-3 animate-in fade-in duration-200">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                                            <p className="text-sm font-black text-indigo-950">
+                                                {statusActionStep === 'saving_db'
+                                                    ? '1/2 — Enregistrement du statut en cours...'
+                                                    : '2/2 — Envoi et vérification auprès d’EmailJS...'}
                                             </p>
+                                        </div>
+                                        <div className="space-y-1.5 pl-8 text-xs">
+                                            <div className={`flex items-center gap-2 font-bold ${statusActionStep === 'sending_email' ? 'text-emerald-700' : 'text-indigo-800'}`}>
+                                                <span>{statusActionStep === 'sending_email' ? '✓' : '⏳'}</span>
+                                                <span>
+                                                    {statusActionStep === 'sending_email'
+                                                        ? 'Validation enregistrée dans la base de données'
+                                                        : 'Sauvegarde du statut dans la base de données...'}
+                                                </span>
+                                            </div>
+                                            {statusActionStep === 'sending_email' && (
+                                                <div className="flex items-center gap-2 font-bold text-indigo-800">
+                                                    <span>⏳</span>
+                                                    <span>
+                                                        Envoi de l'e-mail à {statusAnimator?.name} ({statusAnimator?.email}) et attente de confirmation d'EmailJS...
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] font-bold text-indigo-700 bg-white/80 border border-indigo-100 rounded-xl px-3 py-2">
+                                            ⚠️ Veuillez patienter et ne pas fermer cette fenêtre tant que l'opération n'est pas terminée.
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Affichage clair si la validation en base a réussi mais que l'envoi EmailJS a échoué */}
+                                {isEmailError && (
+                                    <div className="space-y-3 animate-in fade-in duration-200">
+                                        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs font-bold text-emerald-900 flex items-center gap-2">
+                                            <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                                            <span>Le statut « Validé » a bien été enregistré dans la base de données.</span>
+                                        </div>
+                                        <div className="p-4 bg-red-50 border-2 border-red-200 rounded-2xl text-xs text-red-950 space-y-2">
+                                            <div className="font-black uppercase tracking-wider text-red-800 flex items-center gap-1.5">
+                                                <span>✕</span> Échec de l'envoi d'e-mail via EmailJS
+                                            </div>
+                                            <p className="font-semibold leading-relaxed text-red-900">
+                                                {statusActionError}
+                                            </p>
+                                            <p className="text-[11px] text-red-700">
+                                                Vous pouvez réessayer l'envoi maintenant sans perdre la validation enregistrée.
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {!isEmailError && (
+                                    <>
+                                        <div className={`space-y-3 ${isBusy ? 'opacity-60 pointer-events-none' : ''}`}>
+                                            <label className="block text-xs font-black text-gray-400 uppercase tracking-widest">État de la réservation</label>
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <button 
+                                                    type="button" 
+                                                    disabled={isBusy}
+                                                    onClick={() => setStatusManagementBooking({...statusManagementBooking, status: 'pending'})} 
+                                                    className={`flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all gap-2 ${
+                                                        statusManagementBooking.status !== 'validated' 
+                                                            ? 'border-amber-500 bg-amber-50/80 text-amber-900 shadow-sm' 
+                                                            : 'border-gray-100 bg-gray-50/50 text-gray-400 hover:bg-gray-100/60'
+                                                    }`}
+                                                >
+                                                    <div className={`p-2.5 rounded-xl ${statusManagementBooking.status !== 'validated' ? 'bg-amber-200/70 text-amber-800' : 'bg-gray-200/50 text-gray-400'}`}>
+                                                        <ClockIcon className="w-6 h-6" />
+                                                    </div>
+                                                    <span className="font-black text-sm uppercase tracking-wide">À confirmer</span>
+                                                    <span className="text-[11px] text-center font-medium opacity-80">En attente de validation</span>
+                                                </button>
+
+                                                <button 
+                                                    type="button" 
+                                                    disabled={isBusy}
+                                                    onClick={() => setStatusManagementBooking({...statusManagementBooking, status: 'validated'})} 
+                                                    className={`flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all gap-2 ${
+                                                        statusManagementBooking.status === 'validated' 
+                                                            ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 shadow-sm' 
+                                                            : 'border-gray-100 bg-gray-50/50 text-gray-400 hover:bg-gray-100/60'
+                                                    }`}
+                                                >
+                                                    <div className={`p-2.5 rounded-xl ${statusManagementBooking.status === 'validated' ? 'bg-emerald-200/70 text-emerald-800' : 'bg-gray-200/50 text-gray-400'}`}>
+                                                        <CheckIcon className="w-6 h-6" />
+                                                    </div>
+                                                    <span className="font-black text-sm uppercase tracking-wide">Validé</span>
+                                                    <span className="text-[11px] text-center font-medium opacity-80">Réservation confirmée</span>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Information précise sur l'envoi de l'e-mail de notification */}
+                                        {statusManagementBooking.status === 'validated' ? (
+                                            <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-2xl text-xs text-emerald-950 space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-200">
+                                                <div className="flex items-center gap-2 font-black uppercase text-[10px] tracking-wider text-emerald-800">
+                                                    <span className="text-base">📧</span> Envoi de l'e-mail de notification animateur
+                                                </div>
+                                                {settings.emailAnimatorOnValidationEnabled !== false ? (
+                                                    statusAnimator && statusAnimator.email && statusAnimator.email.trim() !== '' ? (
+                                                        <p className="leading-relaxed">
+                                                            Lors de la validation, l'e-mail de notification sera automatiquement envoyé à l'animateur concerné : <strong className="font-bold text-emerald-900">{statusAnimator.name}</strong> (<span className="underline">{statusAnimator.email.trim()}</span>) avec vérification de confirmation EmailJS.
+                                                        </p>
+                                                    ) : statusAnimator ? (
+                                                        <p className="text-amber-800 font-medium leading-relaxed">
+                                                            ⚠️ L'animateur <strong>{statusAnimator.name}</strong> n'a pas d'adresse e-mail renseignée dans les paramètres. Aucun e-mail ne sera envoyé.
+                                                        </p>
+                                                    ) : statusAnim?.animator ? (
+                                                        <p className="text-amber-800 font-medium leading-relaxed">
+                                                            ⚠️ L'animateur <strong>{statusAnim.animator}</strong> n'a pas de profil configuré avec une adresse e-mail.
+                                                        </p>
+                                                    ) : (
+                                                        <p className="text-gray-600 font-medium leading-relaxed">
+                                                            ℹ️ Aucun animateur n'est affecté à cette animation.
+                                                        </p>
+                                                    )
+                                                ) : (
+                                                    <p className="text-gray-700 font-medium leading-relaxed">
+                                                        ℹ️ L'envoi automatique d'e-mail à l'animateur lors de la validation est actuellement <strong className="font-bold text-red-600">désactivé</strong> dans les Paramètres.
+                                                    </p>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="p-3.5 bg-amber-50/60 border border-amber-100 rounded-2xl text-xs text-amber-800 font-medium">
+                                                ⏳ La réservation reste en statut « À confirmer ». Aucun e-mail de notification ne sera envoyé.
+                                            </div>
                                         )}
-                                    </div>
-                                ) : (
-                                    <div className="p-3.5 bg-amber-50/60 border border-amber-100 rounded-2xl text-xs text-amber-800 font-medium">
-                                        ⏳ La réservation reste en statut « À confirmer ». Aucun e-mail de notification ne sera envoyé.
-                                    </div>
+                                    </>
                                 )}
 
                                 <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 text-xs text-gray-600 space-y-2 font-medium">
@@ -1655,12 +1892,41 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
                                 </div>
 
                                 <div className="flex gap-3 pt-4 border-t border-gray-100 sticky bottom-0 bg-white">
-                                    <button type="button" onClick={() => setStatusManagementBooking(null)} className="flex-grow py-3 rounded-xl font-bold text-gray-400 hover:bg-gray-100 transition-colors">
-                                        Annuler
-                                    </button>
-                                    <button type="submit" className="flex-[2] py-3 bg-indigo-600 text-white rounded-xl font-black text-sm uppercase tracking-wider hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all">
-                                        Confirmer
-                                    </button>
+                                    {isEmailError ? (
+                                        <>
+                                            <button type="button" onClick={closeStatusModal} className="flex-grow py-3 rounded-xl font-bold text-gray-500 hover:bg-gray-100 transition-colors">
+                                                Fermer sans renvoyer
+                                            </button>
+                                            <button 
+                                                type="button" 
+                                                onClick={handleRetryStatusEmail}
+                                                className="flex-[2] py-3 bg-red-600 text-white rounded-xl font-black text-sm uppercase tracking-wider hover:bg-red-700 shadow-lg shadow-red-100 transition-all flex items-center justify-center gap-2"
+                                            >
+                                                <SendIcon className="w-4 h-4" />
+                                                Réessayer l'envoi de l'e-mail
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <button type="button" disabled={isBusy} onClick={closeStatusModal} className="flex-grow py-3 rounded-xl font-bold text-gray-400 hover:bg-gray-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                                                Annuler
+                                            </button>
+                                            <button 
+                                                type="submit" 
+                                                disabled={isBusy}
+                                                className="flex-[2] py-3 bg-indigo-600 text-white rounded-xl font-black text-sm uppercase tracking-wider hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                                            >
+                                                {isBusy ? (
+                                                    <>
+                                                        <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                                                        {statusActionStep === 'saving_db' ? 'Validation...' : 'Envoi e-mail...'}
+                                                    </>
+                                                ) : (
+                                                    'Confirmer'
+                                                )}
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             </form>
                         </div>
@@ -2015,15 +2281,108 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
 
             {editingBooking && <BookingEditForm booking={editingBooking} animations={animations} bookings={bookings} onSave={async (b) => { 
                 try {
-                    const anim = animations.find(a => a.id === b.animationId);
+                    const { anim, animator } = resolveBookingAnimationAndAnimator(b);
+                    const previousStatus = editingBooking.status || 'pending';
                     await saveBooking(b, anim?.animator); 
-                    setEditingBooking(null); 
+                    setEditingBooking(null);
+
+                    if (b.status === 'validated' && previousStatus !== 'validated' && settings.emailAnimatorOnValidationEnabled !== false) {
+                        if (animator && animator.email && animator.email.trim() !== '') {
+                            try {
+                                const res = await emailService.sendAnimatorValidationNotification(b, animator, settings);
+                                if (res.sent) {
+                                    showNotification(`Réservation modifiée & validée ✓ — E-mail confirmé par EmailJS pour ${animator.name} (${res.recipient}) !`);
+                                    return;
+                                }
+                            } catch (emailErr: any) {
+                                showNotification(`Réservation modifiée & validée, mais échec d'envoi EmailJS : ${emailErr?.message || 'Erreur inconnue'}`, 'error');
+                                return;
+                            }
+                        } else if (anim?.animator) {
+                            showNotification(`Réservation modifiée & validée ✓, mais aucun e-mail envoyé (adresse manquante pour ${anim.animator}).`, 'error');
+                            return;
+                        }
+                    }
+
                     showNotification('Réservation modifiée avec succès !'); 
                 } catch (err: any) {
                     console.error("Erreur lors de la modification de la réservation:", err);
                     showNotification(err?.message || "Erreur lors de l'enregistrement de la modification.", "error");
                 }
             }} onCancel={() => setEditingBooking(null)} />}
+
+            {/* Modale de progression / rapport de validation groupée */}
+            {bulkValidationState && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1100]">
+                    <div className="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-lg space-y-5 animate-in zoom-in-95 duration-200">
+                        {!bulkValidationState.done ? (
+                            <>
+                                <div className="flex items-center gap-3">
+                                    <div className="w-7 h-7 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                                    <div>
+                                        <h3 className="text-lg font-black text-gray-900">Validation groupée en cours</h3>
+                                        <p className="text-xs font-bold text-indigo-600">
+                                            Traitement {bulkValidationState.current} / {bulkValidationState.total} — Vérification EmailJS
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
+                                    <div 
+                                        className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300" 
+                                        style={{ width: `${Math.round((bulkValidationState.current / Math.max(1, bulkValidationState.total)) * 100)}%` }}
+                                    />
+                                </div>
+                                <p className="text-xs text-gray-600 font-medium bg-gray-50 p-3 rounded-xl border border-gray-100 truncate">
+                                    {bulkValidationState.currentLabel}
+                                </p>
+                                <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                                    ⚠️ Veuillez garder cette fenêtre ouverte jusqu'à la confirmation complète d'EmailJS.
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                <div className="flex items-start justify-between gap-3">
+                                    <h3 className="text-xl font-black text-gray-900">Compte-rendu de validation</h3>
+                                    <button type="button" onClick={() => setBulkValidationState(null)} className="text-gray-400 hover:text-gray-600">
+                                        <XIcon className="w-5 h-5" />
+                                    </button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-3 text-xs">
+                                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                                        <div className="text-emerald-700 font-black uppercase text-[10px]">Validées en base</div>
+                                        <div className="text-xl font-black text-emerald-900">{bulkValidationState.validatedCount}</div>
+                                    </div>
+                                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
+                                        <div className="text-blue-700 font-black uppercase text-[10px]">E-mails confirmés EmailJS</div>
+                                        <div className="text-xl font-black text-blue-900">{bulkValidationState.emailsConfirmed}</div>
+                                    </div>
+                                </div>
+                                {bulkValidationState.failures.length > 0 && (
+                                    <div className="space-y-2">
+                                        <p className="text-xs font-black uppercase tracking-wider text-red-700">
+                                            ✕ {bulkValidationState.failures.length} échec(s) d'envoi :
+                                        </p>
+                                        <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
+                                            {bulkValidationState.failures.map((f, idx) => (
+                                                <div key={idx} className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs space-y-1">
+                                                    <div className="font-bold text-red-950">{f.label}</div>
+                                                    <div className="text-red-800">Animateur : <strong>{f.animatorName}</strong> ({f.email})</div>
+                                                    <div className="text-red-700 font-semibold">{f.error}</div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="flex justify-end pt-2">
+                                    <button type="button" onClick={() => setBulkValidationState(null)} className="px-6 py-2.5 bg-gray-900 text-white rounded-xl font-bold text-sm hover:bg-gray-800 transition-colors">
+                                        Fermer
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            )}
 
             <ConfirmationModal 
                 isOpen={!!deleteId}
