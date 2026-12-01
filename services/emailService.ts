@@ -21,14 +21,23 @@ declare global {
     }
 }
 
+const escapeHtml = (str: string) =>
+    str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
 /**
- * Remplace les variables {{variable}} par leurs valeurs
+ * Remplace les variables {{{variable}}} et {{variable}} par leurs valeurs
  */
 const renderTemplate = (template: string, params: Record<string, any>) => {
     let rendered = template;
     Object.entries(params).forEach(([key, value]) => {
-        const regex = new RegExp(`{{${key}}}`, 'g');
-        rendered = rendered.replace(regex, value !== undefined && value !== null ? String(value) : "");
+        const val = value !== undefined && value !== null ? String(value) : "";
+        const regex = new RegExp(`{{{${key}}}|{{${key}}}`, 'g');
+        rendered = rendered.replace(regex, val);
     });
     return rendered;
 };
@@ -379,21 +388,36 @@ export const emailService = {
         const info = settings.establishmentInfo || { name: "Médiathèque du Grand Longwy", logoUrl: "" };
         
         // Generate table rows with 5 columns as expected by the template
-        const tableRows = bookings.map(b => `
+        const tableRows = bookings.map(b => {
+            const schoolLabel = `${escapeHtml(b.schoolName || '')}${b.commune ? ` (${escapeHtml(b.commune)})` : ''}`;
+            const rawBusInfo = b.busInfo ? b.busInfo.trim() : '';
+            let busBlock = '';
+            if (b.noBusRequired) {
+                busBlock = `<div style="margin-top: 5px; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 11px; line-height: 1.35; color: #94a3b8; font-style: italic;">Pas de bus demandé</div>`;
+            } else if (rawBusInfo) {
+                const formattedBus = escapeHtml(rawBusInfo).replace(/\r?\n/g, '<br/>');
+                busBlock = `<div style="margin-top: 5px; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 11px; line-height: 1.35; color: #475569; font-style: italic;"><span style="font-weight: bold; font-style: normal; color: #0369a1;">Bus :</span> ${formattedBus}</div>`;
+            }
+
+            return `
             <tr>
-                <td style="padding: 12px; font-size: 14px; color: #1e293b; border-bottom: 1px solid #edf2f7;">
-                    <div style="font-weight: bold; color: #0f172a;">${b.animationTitle}</div>
-                    <div style="font-weight: bold; color: #2563eb; font-size: 12px;">${formatLongDateFR(b.date, String(b.time))}</div>
+                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; vertical-align: top;">
+                    <div style="font-weight: bold; color: #0f172a;">${escapeHtml(b.animationTitle || '')}</div>
+                    <div style="font-weight: bold; color: #2563eb; font-size: 12px; margin-top: 2px;">${formatLongDateFR(b.date, String(b.time))}</div>
                 </td>
-                <td style="padding: 12px; font-size: 14px; color: #1e293b; border-bottom: 1px solid #edf2f7;">${b.teacherName}</td>
-                <td style="padding: 12px; font-size: 14px; color: #1e293b; border-bottom: 1px solid #edf2f7;">${b.schoolName} (${b.commune})</td>
-                <td style="padding: 12px; font-size: 14px; color: #1e293b; border-bottom: 1px solid #edf2f7;">${b.classLevel}</td>
-                <td style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7;">
+                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; vertical-align: top;">${escapeHtml(b.teacherName || '')}</td>
+                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; vertical-align: top;">
+                    <div style="font-weight: 600; color: #0f172a; line-height: 1.35;">${schoolLabel}</div>
+                    ${busBlock}
+                </td>
+                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; vertical-align: top;">${escapeHtml(b.classLevel || '')}</td>
+                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7; vertical-align: top;">
                     <div>${b.studentCount} élèves</div>
                     <div style="color: #64748b; font-size: 12px;">${b.adultCount} adultes</div>
                 </td>
             </tr>
-        `).join('');
+        `;
+        }).join('');
 
         const params: any = {
             to_email: recipientEmail,

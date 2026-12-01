@@ -297,10 +297,10 @@ const DEFAULT_EMAIL_LIST_TEMPLATE = `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.
                             <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; border: 1px solid #e2e8f0; font-family: sans-serif;">
                                 <thead>
                                     <tr style="background-color: #f8fafc; text-align: left;">
-                                        <th width="25%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Animation / Date</th>
-                                        <th width="20%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Enseignant</th>
-                                        <th width="25%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">École / Commune</th>
-                                        <th width="15%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Niveau</th>
+                                        <th width="23%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Animation / Date</th>
+                                        <th width="18%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Enseignant</th>
+                                        <th width="31%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">École / Commune</th>
+                                        <th width="13%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0;">Niveau</th>
                                         <th width="15%" style="padding: 12px; font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; border-bottom: 2px solid #e2e8f0;">Effectifs</th>
                                     </tr>
                                 </thead>
@@ -3791,27 +3791,33 @@ const ManageSettings: React.FC<AdminSubComponentProps> = ({
                                                                         bookings_count: 2,
                                                                         bookings_rows: `
                                                                             <tr>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; line-height: 1.4;">
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; line-height: 1.4; vertical-align: top;">
                                                                                     <div style="font-weight: bold; color: #0f172a;">Escape Game Numérique</div>
-                                                                                    <div style="font-weight: bold; color: #2563eb; font-size: 12px;">Jeudi 15 mai 2024 à 09h</div>
+                                                                                    <div style="font-weight: bold; color: #2563eb; font-size: 12px; margin-top: 2px;">Jeudi 15 mai 2024 à 09h</div>
                                                                                 </td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">M. Jean</td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">Moulin (GORCY)</td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">CE1</td>
-                                                                                <td style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7;">
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">M. Jean</td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">
+                                                                                    <div style="font-weight: 600; color: #0f172a; line-height: 1.35;">Moulin (GORCY)</div>
+                                                                                    <div style="margin-top: 5px; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 11px; line-height: 1.35; color: #475569; font-style: italic;"><span style="font-weight: bold; font-style: normal; color: #0369a1;">Bus :</span> Devant le portail principal rue de la Mairie à 08h35</div>
+                                                                                </td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">CE1</td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7; vertical-align: top;">
                                                                                     <div>25 élèves</div>
                                                                                     <div style="color: #64748b; font-size: 12px;">4 adultes</div>
                                                                                 </td>
                                                                             </tr>
                                                                             <tr>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; line-height: 1.4;">
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; line-height: 1.4; vertical-align: top;">
                                                                                     <div style="font-weight: bold; color: #0f172a;">Atelier Robotique</div>
-                                                                                    <div style="font-weight: bold; color: #2563eb; font-size: 12px;">Vendredi 16 mai 2024 à 14h</div>
+                                                                                    <div style="font-weight: bold; color: #2563eb; font-size: 12px; margin-top: 2px;">Vendredi 16 mai 2024 à 14h</div>
                                                                                 </td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">Mme. Marie</td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">Hugo (LONGWY)</td>
-                                                                                <td style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7;">CM2</td>
-                                                                                <td style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7;">
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">Mme. Marie</td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">
+                                                                                    <div style="font-weight: 600; color: #0f172a; line-height: 1.35;">Hugo (LONGWY)</div>
+                                                                                    <div style="margin-top: 5px; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 11px; line-height: 1.35; color: #94a3b8; font-style: italic;">Pas de bus demandé</div>
+                                                                                </td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; border-right: 1px solid #edf2f7; color: #1e293b; border-bottom: 1px solid #edf2f7; vertical-align: top;">CM2</td>
+                                                                                <td valign="top" style="padding: 12px; font-size: 14px; color: #1e293b; line-height: 1.4; border-bottom: 1px solid #edf2f7; vertical-align: top;">
                                                                                     <div>22 élèves</div>
                                                                                     <div style="color: #64748b; font-size: 12px;">2 adultes</div>
                                                                                 </td>
@@ -3822,7 +3828,7 @@ const ManageSettings: React.FC<AdminSubComponentProps> = ({
                                                                     };
                                                                     let rendered = html;
                                                                     Object.entries(mockData).forEach(([key, value]) => {
-                                                                        rendered = rendered.replaceAll(`{{${key}}}`, String(value));
+                                                                        rendered = rendered.replaceAll(`{{{${key}}}}`, String(value)).replaceAll(`{{${key}}}`, String(value));
                                                                     });
                                                                     return rendered;
                                                                 })(formState.emailListTemplate || '')}
