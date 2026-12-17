@@ -28,7 +28,13 @@ export const dataService = {
     }
   },
   
-  saveBooking: async (booking: Booking, animatorName?: string, currentBookings?: Booking[], animations?: Animation[]) => {
+  saveBooking: async (
+    booking: Booking,
+    animatorName?: string,
+    currentBookings?: Booking[],
+    animations?: Animation[],
+    options?: { allowAnimatorConflict?: boolean }
+  ) => {
     if (!db) return;
     const bookingRef = doc(db, "bookings", booking.id);
     const dayLocksRef = doc(db, "dayLocks", booking.date);
@@ -65,7 +71,8 @@ export const dataService = {
                         id: b.id,
                         time: Number(b.time),
                         animator: animMap.get(b.animationId) || "",
-                        animationId: b.animationId
+                        animationId: b.animationId,
+                        ...(b.allowAnimatorConflictOverride ? { allowAnimatorConflictOverride: true } : {})
                     }));
             }
             
@@ -76,13 +83,13 @@ export const dataService = {
             }
             
             // 4. Contrôles de concurrence et d'intégrité
-            // Conflit d'horaire exact
+            // Conflit d'horaire exact (toujours bloqué)
             const slotConflict = filteredDayBookings.find(b => Number(b.time) === Number(booking.time));
             if (slotConflict) {
                 throw new Error("Ce créneau horaire est déjà réservé par un autre enseignant.");
             }
             
-            // Limite d'après-midi (un seul atelier l'après-midi, soit à 14h soit à 15h)
+            // Limite d'après-midi (un seul atelier l'après-midi, soit à 14h soit à 15h — toujours bloqué)
             const timeVal = Number(booking.time);
             const isAfternoonSlot = timeVal === 14 || timeVal === 15;
             if (isAfternoonSlot) {
@@ -92,23 +99,47 @@ export const dataService = {
                 }
             }
             
-            // Conflit d'animateur (un animateur ne peut avoir qu'une animation par jour)
+            // Conflit d'animateur (un animateur ne peut avoir qu'une animation par jour, sauf déblocage exceptionnel ou mise à jour sans changement d'affectation)
             if (animatorName && animatorName.trim() !== "") {
                 const cleanAnimator = animatorName.trim().toLowerCase();
-                const animatorConflict = filteredDayBookings.find(b => b.animator?.trim().toLowerCase() === cleanAnimator);
-                if (animatorConflict) {
-                    throw new Error(`L'animateur ${animatorName} a déjà une animation réservée ce jour-là.`);
+                const oldLockItem = isUpdate ? existingDayBookings.find(b => b.id === booking.id) : null;
+                const oldAnimatorFromAnims = (oldBooking && animations)
+                    ? animations.find(a => a.id === oldBooking.animationId)?.animator
+                    : undefined;
+                const oldAnimatorClean = (oldLockItem?.animator || oldAnimatorFromAnims || "").trim().toLowerCase();
+                const isSameBookingAssignment = Boolean(
+                    isUpdate &&
+                    oldBooking &&
+                    oldBooking.date === booking.date &&
+                    oldAnimatorClean !== "" &&
+                    oldAnimatorClean === cleanAnimator
+                );
+                const shouldSkipAnimatorConflict = Boolean(
+                    options?.allowAnimatorConflict ||
+                    booking.allowAnimatorConflictOverride ||
+                    isSameBookingAssignment
+                );
+
+                if (!shouldSkipAnimatorConflict) {
+                    const animatorConflict = filteredDayBookings.find(b => b.animator?.trim().toLowerCase() === cleanAnimator);
+                    if (animatorConflict) {
+                        throw new Error(`L'animateur ${animatorName} a déjà une animation réservée ce jour-là.`);
+                    }
                 }
             }
             
             // 5. ALL WRITES
             // 5a. Mettre à jour les verrous de la date cible
-            const newLockItem = {
+            const isConflictOverridden = Boolean(booking.allowAnimatorConflictOverride || options?.allowAnimatorConflict);
+            const newLockItem: Record<string, any> = {
                 id: booking.id,
                 time: Number(booking.time),
                 animator: animatorName || "",
                 animationId: booking.animationId
             };
+            if (isConflictOverridden) {
+                newLockItem.allowAnimatorConflictOverride = true;
+            }
             const updatedDayBookings = [...filteredDayBookings, newLockItem];
             transaction.set(dayLocksRef, { bookings: updatedDayBookings }, { merge: true });
             
@@ -120,7 +151,15 @@ export const dataService = {
             }
             
             // 5c. Enregistrer le document de réservation
-            transaction.set(bookingRef, booking, { merge: true });
+            const bookingToSave: Record<string, any> = { ...booking };
+            if (isConflictOverridden) {
+                bookingToSave.allowAnimatorConflictOverride = true;
+            } else if (oldBooking?.allowAnimatorConflictOverride) {
+                bookingToSave.allowAnimatorConflictOverride = false;
+            } else {
+                delete bookingToSave.allowAnimatorConflictOverride;
+            }
+            transaction.set(bookingRef, bookingToSave, { merge: true });
         });
     } catch (e: any) {
         console.error("Erreur de transaction dans saveBooking:", e);

@@ -33,6 +33,7 @@
         "studentCount": { "type": "number" },
         "comment": { "type": "string" },
         "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled"] },
+        "allowAnimatorConflictOverride": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["animationId", "date", "teacherEmail", "status"]

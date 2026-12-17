@@ -804,8 +804,8 @@ export function App() {
     orderedAnims.forEach(anim => dataService.saveAnimation(anim));
   }, []);
 
-  const saveBooking = useCallback(async (booking: Booking, animatorName?: string) => {
-    await dataService.saveBooking(booking, animatorName, bookings, animations);
+  const saveBooking = useCallback(async (booking: Booking, animatorName?: string, options?: { allowAnimatorConflict?: boolean }) => {
+    await dataService.saveBooking(booking, animatorName, bookings, animations, options);
   }, [bookings, animations]);
 
   const removeBooking = useCallback(async (bookingId: string) => {

@@ -2283,7 +2283,11 @@ const ViewBookings: React.FC<AdminSubComponentProps> = ({ showNotification }) =>
                 try {
                     const { anim, animator } = resolveBookingAnimationAndAnimator(b);
                     const previousStatus = editingBooking.status || 'pending';
-                    await saveBooking(b, anim?.animator); 
+                    await saveBooking(
+                        b,
+                        anim?.animator,
+                        b.allowAnimatorConflictOverride ? { allowAnimatorConflict: true } : undefined
+                    ); 
                     setEditingBooking(null);
 
                     if (b.status === 'validated' && previousStatus !== 'validated' && settings.emailAnimatorOnValidationEnabled !== false) {

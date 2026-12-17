@@ -34,6 +34,7 @@ export interface Booking {
   busCost?: number;
   isOutOfGrandLongwy?: boolean;
   reminderSent?: boolean;
+  allowAnimatorConflictOverride?: boolean;
 }
 
 export interface GroupBooking {

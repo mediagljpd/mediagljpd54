@@ -24,7 +24,7 @@ const BookingEditForm: React.FC<{
         return () => window.removeEventListener('keydown', handleEsc);
     }, [onCancel, isSubmitting]);
 
-    const isAdmin = currentUser?.role === 'admin';
+    const [isDailyConflictUnlocked, setIsDailyConflictUnlocked] = useState(false);
     const [showSlotPicker, setShowSlotPicker] = useState(false);
     const [formData, setFormData] = useState<Booking>({
         ...booking, 
@@ -38,6 +38,11 @@ const BookingEditForm: React.FC<{
     const currentAnimation = useMemo(() => {
         return animations.find(a => a.id === formData.animationId) || animations[0];
     }, [animations, formData.animationId]);
+
+    const originalAnimatorName = useMemo(() => {
+        const origAnim = animations.find(a => a.id === booking.animationId);
+        return (origAnim?.animator || '').trim();
+    }, [animations, booking.animationId]);
 
     const animationAnimatorMap = useMemo(() => {
         return animations.reduce((acc, anim) => {
@@ -66,13 +71,15 @@ const BookingEditForm: React.FC<{
         if (isSlotChanged && isPostHolidayFirstMorningSlot(dateString, timeVal, settings.holidays, settings.allowedDays)) {
             return {
                 available: false,
+                canUnlockDailyConflict: false,
+                isDailyConflictOverridden: false,
                 reason: "Le créneau de 9h lors de la reprise après des vacances scolaires est indisponible pour toute animation."
             };
         }
 
         const animatorName = currentAnimation?.animator?.trim();
         if (!animatorName) {
-            return { available: true, reason: "" };
+            return { available: true, canUnlockDailyConflict: false, isDailyConflictOverridden: false, reason: "" };
         }
 
         // 1. Check if the date is marked as unavailable for this animator (considering half-days)
@@ -82,30 +89,45 @@ const BookingEditForm: React.FC<{
 
             if (!halfDay) {
                 // Whole day is unavailable
-                return { available: false, reason: "L'animateur est marqué comme indisponible à cette date." };
+                return { available: false, canUnlockDailyConflict: false, isDailyConflictOverridden: false, reason: "L'animateur est marqué comme indisponible à cette date." };
             } else if (halfDay === 'morning' && timeNum < 13) {
-                return { available: false, reason: "L'animateur est indisponible le matin à cette date." };
+                return { available: false, canUnlockDailyConflict: false, isDailyConflictOverridden: false, reason: "L'animateur est indisponible le matin à cette date." };
             } else if (halfDay === 'afternoon' && timeNum >= 13) {
-                return { available: false, reason: "L'animateur est indisponible l'après-midi à cette date." };
+                return { available: false, canUnlockDailyConflict: false, isDailyConflictOverridden: false, reason: "L'animateur est indisponible l'après-midi à cette date." };
             }
         }
 
         // 2. Check if the slot (time) is inactive for this animator
         if ((animatorSettings.inactiveSlots || []).some(s => Number(s) === Number(timeVal))) {
-            return { available: false, reason: `Le créneau de ${timeVal}h est désactivé pour cet animateur.` };
+            return { available: false, canUnlockDailyConflict: false, isDailyConflictOverridden: false, reason: `Le créneau de ${timeVal}h est désactivé pour cet animateur.` };
         }
 
         // 3. Check if the animator has another booking on that date (excluding this booking itself)
         const otherBookings = bookings.filter(b => b.id !== formData.id);
-        const animatorHasBookingOnDate = otherBookings.find(booking => {
-            if (booking.date !== dateString) return false;
-            const bookingAnimator = animationAnimatorMap[booking.animationId]?.trim().toLowerCase();
+        const animatorBookingsOnDate = otherBookings.filter(b => {
+            if (b.date !== dateString) return false;
+            const bookingAnimator = animationAnimatorMap[b.animationId]?.trim().toLowerCase();
             return bookingAnimator === animatorName.toLowerCase();
         });
+        const animatorHasBookingOnDate = animatorBookingsOnDate[0];
 
-        if (animatorHasBookingOnDate) {
+        const isSameOriginalAssignment =
+            formData.date === booking.date &&
+            animatorName.toLowerCase() === originalAnimatorName.toLowerCase();
+
+        const conflictAlreadyAuthorized =
+            isSameOriginalAssignment && (
+                Boolean(booking.allowAnimatorConflictOverride) ||
+                animatorBookingsOnDate.some(b => Boolean(b.allowAnimatorConflictOverride))
+            );
+
+        const isDailyConflictOverridden = Boolean(animatorHasBookingOnDate) && (isDailyConflictUnlocked || conflictAlreadyAuthorized);
+
+        if (animatorHasBookingOnDate && !isDailyConflictOverridden) {
             return { 
-                available: false, 
+                available: false,
+                canUnlockDailyConflict: true,
+                isDailyConflictOverridden: false,
                 reason: `L'animateur a déjà une autre animation ce jour-là ("${animatorHasBookingOnDate.animationTitle}" à ${animatorHasBookingOnDate.time}h).` 
             };
         }
@@ -116,25 +138,34 @@ const BookingEditForm: React.FC<{
             const bYear = bookingDate.getFullYear();
             const bMonth = bookingDate.getMonth();
 
-            const currentMonthBookingCount = otherBookings.filter(booking => {
-                const bD = new Date(booking.date.replace(/-/g, '/'));
+            const currentMonthBookingCount = otherBookings.filter(b => {
+                const bD = new Date(b.date.replace(/-/g, '/'));
                 const isSameMonth = bD.getFullYear() === bYear && bD.getMonth() === bMonth;
                 if (!isSameMonth) return false;
 
-                const bookingAnimator = animationAnimatorMap[booking.animationId]?.trim().toLowerCase();
+                const bookingAnimator = animationAnimatorMap[b.animationId]?.trim().toLowerCase();
                 return bookingAnimator === animatorName.toLowerCase();
             }).length;
 
             if (currentMonthBookingCount >= animatorSettings.monthlyBookingLimit) {
                 return { 
-                    available: false, 
+                    available: false,
+                    canUnlockDailyConflict: false,
+                    isDailyConflictOverridden,
                     reason: `L'animateur a atteint sa limite mensuelle de réservations (${animatorSettings.monthlyBookingLimit}) pour ce mois.` 
                 };
             }
         }
 
-        return { available: true, reason: "" };
-    }, [currentAnimation, formData.date, formData.time, formData.id, animatorSettings, bookings, animationAnimatorMap]);
+        return {
+            available: true,
+            canUnlockDailyConflict: false,
+            isDailyConflictOverridden,
+            reason: isDailyConflictOverridden && animatorHasBookingOnDate
+                ? `Déblocage exceptionnel actif : ${animatorName} a déjà "${animatorHasBookingOnDate.animationTitle}" à ${animatorHasBookingOnDate.time}h ce jour-là.`
+                : ""
+        };
+    }, [currentAnimation, formData.date, formData.time, formData.id, booking.date, booking.time, booking.allowAnimatorConflictOverride, originalAnimatorName, isDailyConflictUnlocked, animatorSettings, bookings, animationAnimatorMap, settings.holidays, settings.allowedDays]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         const { name, value, type } = e.target;
@@ -151,6 +182,7 @@ const BookingEditForm: React.FC<{
         const newAnimationId = e.target.value;
         const selectedAnimation = animations.find(a => a.id === newAnimationId);
         if (selectedAnimation) {
+            setIsDailyConflictUnlocked(false);
             setFormData(prev => ({
                 ...prev,
                 animationId: newAnimationId,
@@ -160,6 +192,7 @@ const BookingEditForm: React.FC<{
     };
 
     const handleSlotSelect = (date: string, time: number) => {
+        setIsDailyConflictUnlocked(false);
         setFormData(prev => ({
             ...prev,
             date,
@@ -203,9 +236,10 @@ const BookingEditForm: React.FC<{
             }
         }
 
-        const formattedBooking = {
+        const formattedBooking: Booking = {
             ...formData,
-            phoneNumber: formatPhoneNumber(formData.phoneNumber)
+            phoneNumber: formatPhoneNumber(formData.phoneNumber),
+            allowAnimatorConflictOverride: isDailyConflictUnlocked || (Boolean(booking.allowAnimatorConflictOverride) && animatorAvailability.isDailyConflictOverridden)
         };
         setIsSubmitting(true);
         try {
@@ -242,24 +276,64 @@ const BookingEditForm: React.FC<{
                         <div className="mt-2.5 text-xs">
                             {currentAnimation?.animator ? (
                                 <div className={`flex flex-col gap-1 p-3.5 rounded-2xl border transition-all ${
-                                    animatorAvailability.available 
-                                    ? 'bg-emerald-50/40 border-emerald-100 text-emerald-800' 
-                                    : 'bg-rose-50/40 border-rose-100 text-rose-800'
+                                    !animatorAvailability.available
+                                        ? 'bg-rose-50/40 border-rose-100 text-rose-800'
+                                        : animatorAvailability.isDailyConflictOverridden
+                                        ? 'bg-amber-50/60 border-amber-200 text-amber-900'
+                                        : 'bg-emerald-50/40 border-emerald-100 text-emerald-800'
                                 }`}>
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-2">
                                         <span className="font-bold">
                                             Animateur : <span className="underline decoration-dotted">{currentAnimation.animator}</span>
                                         </span>
-                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
-                                            animatorAvailability.available 
-                                            ? 'bg-emerald-100/80 text-emerald-700' 
-                                            : 'bg-rose-100/80 text-rose-700'
-                                        }`}>
-                                            {animatorAvailability.available ? '✓ Disponible' : '✗ Indisponible'}
-                                        </span>
+                                        <div className="flex items-center gap-2">
+                                            {animatorAvailability.isDailyConflictOverridden && isDailyConflictUnlocked && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsDailyConflictUnlocked(false)}
+                                                    className="text-[10px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer"
+                                                >
+                                                    Reverrouiller
+                                                </button>
+                                            )}
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                                                !animatorAvailability.available
+                                                    ? 'bg-rose-100/80 text-rose-700'
+                                                    : animatorAvailability.isDailyConflictOverridden
+                                                    ? 'bg-amber-100 text-amber-800'
+                                                    : 'bg-emerald-100/80 text-emerald-700'
+                                            }`}>
+                                                {!animatorAvailability.available
+                                                    ? '✗ Indisponible'
+                                                    : animatorAvailability.isDailyConflictOverridden
+                                                    ? 'Débloqué (exception)'
+                                                    : '✓ Disponible'}
+                                            </span>
+                                        </div>
                                     </div>
                                     {!animatorAvailability.available && (
-                                        <p className="text-[11px] font-semibold mt-1 text-rose-700 font-sans tracking-wide leading-relaxed">
+                                        <>
+                                            <p className="text-[11px] font-semibold mt-1 text-rose-700 font-sans tracking-wide leading-relaxed">
+                                                ⚠️ {animatorAvailability.reason}
+                                            </p>
+                                            {animatorAvailability.canUnlockDailyConflict && (
+                                                <div className="mt-2 pt-2 border-t border-rose-200/70 flex flex-wrap items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-medium text-rose-700/90">
+                                                        Cas exceptionnel (remplacement d&apos;un animateur) ?
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsDailyConflictUnlocked(true)}
+                                                        className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black uppercase tracking-wider shadow-sm transition-colors cursor-pointer"
+                                                    >
+                                                        Débloquer
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                    {animatorAvailability.available && animatorAvailability.isDailyConflictOverridden && animatorAvailability.reason && (
+                                        <p className="text-[11px] font-semibold mt-1 text-amber-800 font-sans tracking-wide leading-relaxed">
                                             ⚠️ {animatorAvailability.reason}
                                         </p>
                                     )}
