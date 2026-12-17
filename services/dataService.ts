@@ -1,5 +1,5 @@
 
-import { Animation, Booking, AppSettings } from '../types';
+import { Animation, Booking, GroupBooking, AppSettings } from '../types';
 import { db, handleFirestoreError } from './firebase';
 import { 
   collection, 
@@ -205,6 +205,42 @@ export const dataService = {
         console.log("Settings saved successfully.");
     } catch (e) {
         handleFirestoreError(e, 'write', 'settings/global');
+    }
+  },
+
+  saveGroupBooking: async (groupBooking: GroupBooking) => {
+    if (!db) return;
+    try {
+      const cleanData: Record<string, any> = {
+        id: groupBooking.id,
+        date: groupBooking.date,
+        animators: Array.isArray(groupBooking.animators) ? groupBooking.animators : [],
+        structure: groupBooking.structure,
+        contactName: groupBooking.contactName || '',
+        theme: groupBooking.theme || '',
+        status: groupBooking.status || 'pending',
+      };
+      if (groupBooking.time !== undefined && groupBooking.time !== '') cleanData.time = groupBooking.time;
+      if (groupBooking.audienceLevel !== undefined && groupBooking.audienceLevel !== '') cleanData.audienceLevel = groupBooking.audienceLevel;
+      if (groupBooking.commune !== undefined && groupBooking.commune !== '') cleanData.commune = groupBooking.commune;
+      if (groupBooking.isOutOfGrandLongwy !== undefined) cleanData.isOutOfGrandLongwy = Boolean(groupBooking.isOutOfGrandLongwy);
+      if (groupBooking.phoneNumber !== undefined && groupBooking.phoneNumber !== '') cleanData.phoneNumber = groupBooking.phoneNumber;
+      if (groupBooking.studentCount !== undefined && !isNaN(groupBooking.studentCount)) cleanData.studentCount = Number(groupBooking.studentCount);
+      if (groupBooking.adultCount !== undefined && !isNaN(groupBooking.adultCount)) cleanData.adultCount = Number(groupBooking.adultCount);
+      if (groupBooking.note !== undefined && groupBooking.note !== '') cleanData.note = groupBooking.note;
+
+      await setDoc(doc(db, "groupBookings", groupBooking.id), cleanData);
+    } catch (e) {
+      handleFirestoreError(e, 'write', `groupBookings/${groupBooking.id}`);
+    }
+  },
+
+  removeGroupBooking: async (id: string) => {
+    if (!db) return;
+    try {
+      await deleteDoc(doc(db, "groupBookings", id));
+    } catch (e) {
+      handleFirestoreError(e, 'delete', `groupBookings/${id}`);
     }
   },
   

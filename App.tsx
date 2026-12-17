@@ -1,6 +1,6 @@
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import { View, Animation, Booking, AppSettings, AdminUser, CustomLegalPage } from './types';
+import { View, Animation, Booking, GroupBooking, AppSettings, AdminUser, CustomLegalPage } from './types';
 import { LEGAL_TEMPLATES } from './constants';
 import { AppContext } from './AppContext';
 import { dataService } from './services/dataService';
@@ -22,6 +22,7 @@ export function App() {
   
   const [animations, setAnimations] = useState<Animation[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [groupBookings, setGroupBookings] = useState<GroupBooking[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     homepageTitle: "Réservez votre animation de classe",
     homepageSubtitle: "Choisissez une animation pour voir les créneaux disponibles",
@@ -535,9 +536,10 @@ export function App() {
 
     let animationsLoaded = false;
     let bookingsLoaded = false;
+    let groupBookingsLoaded = false;
 
     const checkAllLoaded = () => {
-        if (animationsLoaded && bookingsLoaded) {
+        if (animationsLoaded && bookingsLoaded && groupBookingsLoaded) {
             setIsDataLoading(false);
         }
     };
@@ -579,8 +581,28 @@ export function App() {
       checkAllLoaded();
     });
 
+    // Filtre des accueils de groupes par année scolaire (Septembre à Août)
+    const groupStartDate = `${yearStart}-09-01`;
+    const groupEndDate = `${yearStart + 1}-08-31`;
+
+    const qGroupBookings = query(
+        collection(db, "groupBookings"),
+        where("date", ">=", groupStartDate),
+        where("date", "<=", groupEndDate)
+    );
+
+    const unsubGroupBookings = onSnapshot(qGroupBookings, (snapshot) => {
+      setGroupBookings(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as GroupBooking)));
+      groupBookingsLoaded = true;
+      checkAllLoaded();
+    }, (err) => {
+      console.error("Erreur Snapshot GroupBookings filtré:", err);
+      groupBookingsLoaded = true;
+      checkAllLoaded();
+    });
+
     return () => {
-      unsubAnimations(); unsubBookings();
+      unsubAnimations(); unsubBookings(); unsubGroupBookings();
     };
   }, [db, settingsLoaded, settings.activeYear]);
 
@@ -658,67 +680,101 @@ export function App() {
     const targetMonth = settings.cleanupMonth ?? 7; // August
     const targetDay = settings.cleanupDay ?? 1;
 
-    // Check if we should run cleanup
-    // We run it if:
-    // 1. We haven't run it this year yet (lastCleanupYear < currentYear)
-    // 2. Today is >= the target date
-    const shouldRun = (settings.lastCleanupYear || 0) < currentYear && 
+    // 1. Classic bookings cleanup (runs on configured month/day)
+    const shouldRunClassic = (settings.lastCleanupYear || 0) < currentYear && 
                       (currentMonth > targetMonth || (currentMonth === targetMonth && currentDay >= targetDay));
 
-    if (shouldRun) {
+    // 2. Group bookings cleanup (covers Sept -> Aug, so never runs before September of the following school year)
+    const effectiveGroupMonth = Math.max(targetMonth, 8); // At earliest September (month index 8)
+    const effectiveGroupDay = targetMonth >= 8 ? targetDay : 1;
+    const shouldRunGroups = (settings.lastGroupCleanupYear || 0) < currentYear &&
+                      (currentMonth > effectiveGroupMonth || (currentMonth === effectiveGroupMonth && currentDay >= effectiveGroupDay));
+
+    if (shouldRunClassic || shouldRunGroups) {
       const runCleanup = async () => {
         try {
-          // Determine the school year to clean up
-          // If we are in August 2026, we clean up "2025-2026"
           const prevYear = currentYear - 1;
           const schoolYearToClean = `${prevYear}-${currentYear}`;
-          
-          console.log(`Running auto-cleanup for school year: ${schoolYearToClean}`);
+          const settingsPatch: Partial<AppSettings> = {};
 
-          const bookingsRef = collection(db, "bookings");
-          // We don't have a schoolYear field on bookings, but we can filter by date
-          // School year usually starts in Sept (month 8) and ends in June (month 5)
-          // Oct 2025 to June 2026
-          const startDate = `${prevYear}-08-01`; // Start of cleanup range
-          const endDate = `${currentYear}-07-31`;   // End of cleanup range
+          if (shouldRunClassic) {
+            console.log(`Running auto-cleanup for school year (bookings): ${schoolYearToClean}`);
+            const bookingsRef = collection(db, "bookings");
+            const startDate = `${prevYear}-08-01`;
+            const endDate = `${currentYear}-07-31`;
 
-          const q = query(
-            bookingsRef, 
-            where("date", ">=", startDate),
-            where("date", "<=", endDate)
-          );
+            const q = query(
+              bookingsRef, 
+              where("date", ">=", startDate),
+              where("date", "<=", endDate)
+            );
 
-          const snapshot = await getDocs(q);
-          if (snapshot.empty) {
-            console.log("No bookings found for cleanup range.");
-          } else {
-            const batch = writeBatch(db);
-            let count = 0;
-            snapshot.docs.forEach((d) => {
-              const data = d.data();
-              // Only anonymize if not already anonymized
-              if (data.teacherName !== "[Anonymisé]") {
-                batch.update(d.ref, {
-                  teacherName: "[Anonymisé]",
-                  phoneNumber: "[Anonymisé]",
-                  email: "[Anonymisé]"
+            const snapshot = await getDocs(q);
+            if (snapshot.empty) {
+              console.log("No bookings found for cleanup range.");
+            } else {
+              const docsToClean = snapshot.docs.filter((d) => d.data().teacherName !== "[Anonymisé]");
+              for (let i = 0; i < docsToClean.length; i += 400) {
+                const batch = writeBatch(db);
+                docsToClean.slice(i, i + 400).forEach((d) => {
+                  batch.update(d.ref, {
+                    teacherName: "[Anonymisé]",
+                    phoneNumber: "[Anonymisé]",
+                    email: "[Anonymisé]"
+                  });
                 });
-                count++;
+                await batch.commit();
               }
-            });
-
-            if (count > 0) {
-              await batch.commit();
-              console.log(`${count} bookings anonymized.`);
+              if (docsToClean.length > 0) {
+                console.log(`${docsToClean.length} bookings anonymized.`);
+              }
             }
+            settingsPatch.lastCleanupYear = currentYear;
           }
 
-          // Update settings to mark cleanup as done for this year
-          await dataService.saveSettings({
-            ...settings,
-            lastCleanupYear: currentYear
-          });
+          if (shouldRunGroups) {
+            console.log(`Running auto-cleanup for school year (groupBookings): ${schoolYearToClean}`);
+            const groupBookingsRef = collection(db, "groupBookings");
+            const groupStartDate = `${prevYear}-09-01`;
+            const groupEndDate = `${currentYear}-08-31`;
 
+            const qGroups = query(
+              groupBookingsRef,
+              where("date", ">=", groupStartDate),
+              where("date", "<=", groupEndDate)
+            );
+
+            const groupSnapshot = await getDocs(qGroups);
+            if (groupSnapshot.empty) {
+              console.log("No groupBookings found for cleanup range.");
+            } else {
+              const docsToClean = groupSnapshot.docs.filter((d) => {
+                const data = d.data();
+                return data.contactName !== "[Anonymisé]" || (data.phoneNumber && data.phoneNumber !== "[Anonymisé]");
+              });
+              for (let i = 0; i < docsToClean.length; i += 400) {
+                const batch = writeBatch(db);
+                docsToClean.slice(i, i + 400).forEach((d) => {
+                  batch.update(d.ref, {
+                    contactName: "[Anonymisé]",
+                    phoneNumber: "[Anonymisé]"
+                  });
+                });
+                await batch.commit();
+              }
+              if (docsToClean.length > 0) {
+                console.log(`${docsToClean.length} groupBookings anonymized.`);
+              }
+            }
+            settingsPatch.lastGroupCleanupYear = currentYear;
+          }
+
+          if (Object.keys(settingsPatch).length > 0) {
+            await dataService.saveSettings({
+              ...settings,
+              ...settingsPatch
+            });
+          }
         } catch (error) {
           console.error("Error during auto-cleanup:", error);
         }
@@ -756,6 +812,14 @@ export function App() {
     await dataService.removeBooking(bookingId);
   }, []);
 
+  const saveGroupBooking = useCallback(async (groupBooking: GroupBooking) => {
+    await dataService.saveGroupBooking(groupBooking);
+  }, []);
+
+  const removeGroupBooking = useCallback(async (groupBookingId: string) => {
+    await dataService.removeGroupBooking(groupBookingId);
+  }, []);
+
   const updateBookings = useCallback((newBookings: Booking[]) => {
     setBookings(newBookings);
     if (db) dataService.saveBookings(newBookings, animations);
@@ -783,6 +847,7 @@ export function App() {
   const appContextValue = useMemo(() => ({
     animations,
     bookings,
+    groupBookings,
     settings,
     currentUser,
     setCurrentUser,
@@ -790,10 +855,12 @@ export function App() {
     removeAnimation,
     saveBooking,
     removeBooking,
+    saveGroupBooking,
+    removeGroupBooking,
     updateSettings,
     updateAnimationsOrder,
     updateBookings,
-  }), [animations, bookings, settings, currentUser, saveAnimation, removeAnimation, saveBooking, removeBooking, updateSettings, updateAnimationsOrder, updateBookings]);
+  }), [animations, bookings, groupBookings, settings, currentUser, saveAnimation, removeAnimation, saveBooking, removeBooking, saveGroupBooking, removeGroupBooking, updateSettings, updateAnimationsOrder, updateBookings]);
 
   const handleSelectAnimation = (animation: Animation) => {
     setSelectedAnimation(animation);

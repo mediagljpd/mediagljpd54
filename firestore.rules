@@ -20,6 +20,35 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.]+$');
     }
 
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidGroupBooking(data) {
+      return data.keys().hasAll(['date', 'animators', 'structure', 'contactName', 'theme', 'status'])
+        && data.keys().hasOnly([
+          'id', 'date', 'time', 'animators', 'structure', 'audienceLevel',
+          'commune', 'isOutOfGrandLongwy', 'contactName', 'phoneNumber',
+          'studentCount', 'adultCount', 'theme', 'note', 'status'
+        ])
+        && (!('id' in data) || (data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-\\.]+$')))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!('time' in data) || (data.time is string && data.time.size() <= 50))
+        && data.animators is list && data.animators.size() <= 20
+        && (data.animators.size() == 0 || data.animators[0] is string)
+        && data.structure is string && data.structure.size() > 0 && data.structure.size() <= 200
+        && (!('audienceLevel' in data) || (data.audienceLevel is string && data.audienceLevel.size() <= 200))
+        && (!('commune' in data) || (data.commune is string && data.commune.size() <= 150))
+        && (!('isOutOfGrandLongwy' in data) || data.isOutOfGrandLongwy is bool)
+        && data.contactName is string && data.contactName.size() <= 150
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 50))
+        && (!('studentCount' in data) || (data.studentCount is number && data.studentCount >= 0 && data.studentCount <= 10000))
+        && (!('adultCount' in data) || (data.adultCount is number && data.adultCount >= 0 && data.adultCount <= 10000))
+        && data.theme is string && data.theme.size() <= 500
+        && (!('note' in data) || (data.note is string && data.note.size() <= 2000))
+        && data.status in ['pending', 'validated', 'cancelled'];
+    }
+
     // Settings: Public read, Public write (Guarded by app password logic)
     match /settings/{settingId} {
       allow read: if true;
@@ -36,6 +65,13 @@ service cloud.firestore {
     match /bookings/{bookingId} {
       allow read: if true;
       allow create, update, delete: if isValidId(bookingId);
+    }
+
+    // GroupBookings: Independent non-school group receptions
+    match /groupBookings/{groupBookingId} {
+      allow read: if true;
+      allow create, update: if isValidId(groupBookingId) && isValidGroupBooking(incoming());
+      allow delete: if isValidId(groupBookingId);
     }
 
     // DayLocks: Public read/create/update/delete

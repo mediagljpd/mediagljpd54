@@ -1,7 +1,7 @@
 
-import { collection, getDocs, writeBatch, doc, query } from 'firebase/firestore';
+import { collection, getDocs, writeBatch, doc } from 'firebase/firestore';
 import { db } from './firebase';
-import { AppSettings, Booking, Animation } from '../types';
+import { AppSettings, Booking, Animation, GroupBooking } from '../types';
 
 export interface AppBackup {
     version: string;
@@ -10,6 +10,7 @@ export interface AppBackup {
         settings: AppSettings | null;
         bookings: Booking[];
         animations: Animation[];
+        groupBookings?: GroupBooking[];
     }
 }
 
@@ -25,18 +26,21 @@ export const backupService = {
             const settingsSnap = await getDocs(collection(db, "settings"));
             const bookingsSnap = await getDocs(collection(db, "bookings"));
             const animationsSnap = await getDocs(collection(db, "animations"));
+            const groupBookingsSnap = await getDocs(collection(db, "groupBookings"));
 
             const settings = settingsSnap.docs.find(d => d.id === 'global')?.data() as AppSettings || null;
             const bookings = bookingsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Booking));
             const animations = animationsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Animation));
+            const groupBookings = groupBookingsSnap.docs.map(d => ({ id: d.id, ...d.data() } as GroupBooking));
 
             return {
-                version: "1.0",
+                version: "1.1",
                 timestamp: new Date().toISOString(),
                 data: {
                     settings,
                     bookings,
-                    animations
+                    animations,
+                    groupBookings
                 }
             };
         } catch (error) {
@@ -54,7 +58,7 @@ export const backupService = {
         if (!db) throw new Error("Base de données indisponible");
 
         const batch = writeBatch(db);
-        const { settings, bookings, animations } = backup.data;
+        const { settings, bookings, animations, groupBookings } = backup.data;
 
         // 1. Restore Settings
         if (settings) {
@@ -75,7 +79,7 @@ export const backupService = {
         // Note: we might have more than 500 bookings.
         await batch.commit();
 
-        // 4. Restore Bookings (can be many, so we use batches of 400)
+        // 3. Restore Bookings (can be many, so we use batches of 400)
         if (bookings && bookings.length > 0) {
             const chunks = [];
             for (let i = 0; i < bookings.length; i += 400) {
@@ -91,6 +95,41 @@ export const backupService = {
                     bBatch.set(doc(db, "bookings", id), data);
                 });
                 await bBatch.commit();
+            }
+        }
+
+        // 4. Restore Group Bookings (batches of 400)
+        if (groupBookings && groupBookings.length > 0) {
+            const chunks = [];
+            for (let i = 0; i < groupBookings.length; i += 400) {
+                chunks.push(groupBookings.slice(i, i + 400));
+            }
+
+            for (let i = 0; i < chunks.length; i++) {
+                const chunk = chunks[i];
+                progressCallback?.(`Restauration des accueils de groupes (tranche ${i + 1}/${chunks.length})...`);
+                const gBatch = writeBatch(db);
+                chunk.forEach(gb => {
+                    const sanitized: Record<string, any> = {
+                        id: gb.id,
+                        date: gb.date,
+                        animators: Array.isArray(gb.animators) ? gb.animators : [],
+                        structure: gb.structure || '',
+                        contactName: gb.contactName || '',
+                        theme: gb.theme || '',
+                        status: gb.status || 'pending',
+                    };
+                    if (gb.time) sanitized.time = gb.time;
+                    if (gb.audienceLevel) sanitized.audienceLevel = gb.audienceLevel;
+                    if (gb.commune) sanitized.commune = gb.commune;
+                    if (gb.isOutOfGrandLongwy !== undefined) sanitized.isOutOfGrandLongwy = Boolean(gb.isOutOfGrandLongwy);
+                    if (gb.phoneNumber) sanitized.phoneNumber = gb.phoneNumber;
+                    if (gb.studentCount !== undefined) sanitized.studentCount = Number(gb.studentCount);
+                    if (gb.adultCount !== undefined) sanitized.adultCount = Number(gb.adultCount);
+                    if (gb.note) sanitized.note = gb.note;
+                    gBatch.set(doc(db, "groupBookings", gb.id), sanitized);
+                });
+                await gBatch.commit();
             }
         }
         

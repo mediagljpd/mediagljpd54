@@ -37,6 +37,29 @@
       },
       "required": ["animationId", "date", "teacherEmail", "status"]
     },
+    "GroupBooking": {
+      "title": "GroupBooking",
+      "description": "Independent reception for non-school or custom groups",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-\\.]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 50 },
+        "animators": { "type": "array" },
+        "structure": { "type": "string", "maxLength": 200 },
+        "audienceLevel": { "type": "string", "maxLength": 200 },
+        "commune": { "type": "string", "maxLength": 150 },
+        "isOutOfGrandLongwy": { "type": "boolean" },
+        "contactName": { "type": "string", "maxLength": 150 },
+        "phoneNumber": { "type": "string", "maxLength": 50 },
+        "studentCount": { "type": "number" },
+        "adultCount": { "type": "number" },
+        "theme": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["pending", "validated", "cancelled"] }
+      },
+      "required": ["date", "animators", "structure", "contactName", "theme", "status"]
+    },
     "AppSettings": {
       "title": "AppSettings",
       "description": "Global application configuration",
@@ -64,6 +87,10 @@
     "/bookings/{bookingId}": {
       "schema": "Booking",
       "description": "Collection of reservations"
+    },
+    "/groupBookings/{groupBookingId}": {
+      "schema": "GroupBooking",
+      "description": "Collection of independent group receptions"
     },
     "/settings/global": {
       "schema": "AppSettings",

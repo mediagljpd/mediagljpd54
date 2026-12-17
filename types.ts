@@ -36,6 +36,24 @@ export interface Booking {
   reminderSent?: boolean;
 }
 
+export interface GroupBooking {
+  id: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // Texte libre facultatif (ex: "9h", "9h30", "14h00")
+  animators: string[]; // Noms des animateurs sélectionnés
+  structure: string; // Nom de la structure accueillie
+  audienceLevel?: string; // Public / Niveau / Précision (ex: "ULIS", "CP", "Seconde")
+  commune?: string; // Commune sélectionnée ou saisie libre si hors Grand Longwy
+  isOutOfGrandLongwy?: boolean;
+  contactName: string; // Nom du contact
+  phoneNumber?: string; // Téléphone du contact
+  studentCount?: number; // Nombre d'enfants
+  adultCount?: number; // Nombre d'adultes
+  theme: string; // Thème de l'accueil
+  note?: string; // Commentaire, explication...
+  status: 'pending' | 'validated' | 'cancelled';
+}
+
 export interface Holiday {
   name: string;
   startDate: string; // YYYY-MM-DD
@@ -176,6 +194,7 @@ export interface AppSettings {
   cleanupDay?: number;
   cleanupMonth?: number;
   lastCleanupYear?: number;
+  lastGroupCleanupYear?: number;
   infoPages?: CustomLegalPage[];
   registrationFormUrl?: string;
   registrationFormName?: string;

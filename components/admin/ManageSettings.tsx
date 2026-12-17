@@ -1667,7 +1667,7 @@ const ManageSettings: React.FC<AdminSubComponentProps> = ({
                                             </div>
                                             <p className="text-xs text-red-700 mb-4 leading-relaxed">
                                                 Conformément au RGPD, il est recommandé de ne pas conserver les données personnelles plus longtemps que nécessaire. 
-                                                Cette option permet d'anonymiser automatiquement le nom, le téléphone et l'email des enseignants pour l'année scolaire écoulée.
+                                                Cette option permet d'anonymiser automatiquement le nom, le téléphone et l'email des enseignants pour l'année scolaire écoulée, ainsi que les contacts (nom et téléphone) des accueils de groupes (exécuté à partir de septembre de l'année scolaire suivante).
                                             </p>
                                             {formState.autoCleanupEnabled && (
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in zoom-in-95 duration-200">
